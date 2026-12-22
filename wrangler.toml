@@ -29,10 +29,12 @@ FOLDER_A_MELHORAR = "1IJ1QGK1T_u7Qmj3kr8jx3XVP3-ImBm59"
 # Cloudflare Access (preencher depois de ativar o Access; não são segredos)
 # ACCESS_TEAM_DOMAIN: ex. "https://NOME-DA-EQUIPA.cloudflareaccess.com"
 # ACCESS_AUD: "Application Audience (AUD) Tag" da aplicação Access
-# ALLOWED_EMAILS: emails autorizados, separados por vírgulas
 ACCESS_TEAM_DOMAIN = ""
 ACCESS_AUD = ""
-ALLOWED_EMAILS = ""
 
-# Segredo (NUNCA aqui nem no chat). Definir no terminal com:
-#   npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON
+# Segredos (NUNCA aqui nem no chat; o repositório é público).
+# Definir no painel (Worker → Settings → Variables and Secrets, tipo Secret)
+# ou no terminal com `npx wrangler secret put NOME`:
+#   GOOGLE_SERVICE_ACCOUNT_JSON  chave JSON da conta de serviço Google
+#   ALLOWED_EMAILS               emails autorizados, separados por vírgulas
+# Sem ALLOWED_EMAILS a app recusa todos os pedidos.

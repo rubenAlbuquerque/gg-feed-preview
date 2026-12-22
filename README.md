@@ -52,24 +52,28 @@ O login local (`DEV_ALLOW_LOCAL=1`) e o modo demonstração só funcionam em `lo
 
 A app **fecha por defeito**: sem Cloudflare Access configurado, responde "Acesso privado" a tudo.
 
+O repositório é **público**: chaves e emails nunca vão para o código, só para *Secrets* no painel.
+
 ### A. Google (acesso ao Drive)
 1. Num projeto Google Cloud da marca, ativar a **Google Drive API**.
 2. Criar uma **conta de serviço** e uma chave JSON. (Algumas organizações Google Workspace bloqueiam chaves por política; nesse caso o administrador tem de abrir uma exceção.)
 3. Partilhar as 3 pastas (Rascunhos, Conteudo final, A melhorar) com o email da conta de serviço, como **Editor**. Se estiverem num Drive partilhado, dar **Gestor de conteúdo**.
-4. Guardar a chave no Worker, no terminal do próprio dono (nunca no chat):
-   `npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON`
 
 ### B. Cloudflare (alojamento)
-1. Entrar na conta Cloudflare da marca: `npx wrangler login`.
-2. Publicar o Worker: `npm run deploy`. Fica em `https://gg-feed-preview.<subdominio>.workers.dev`.
+1. Workers & Pages → **Create** → **Import a repository** → este repositório.
+   Nome do Worker: `gg-feed-preview`. Deploy command: `npx wrangler deploy` (a compilação dos ecrãs já está no `wrangler.toml`).
+2. Fica em `https://gg-feed-preview.<subdominio>.workers.dev` e responde "Acesso privado" até ao passo C.
+3. Worker → Settings → **Variables and Secrets** → **Add**, tipo **Secret**:
+   - `GOOGLE_SERVICE_ACCOUNT_JSON`: a chave JSON inteira.
+   - `ALLOWED_EMAILS`: emails autorizados, separados por vírgulas (ex. do CEO e do dono).
 
 ### C. Cloudflare Access (login privado)
-1. No painel: Workers & Pages → gg-feed-preview → Settings → Domains & Routes → workers.dev → ativar **Cloudflare Access**
-   (ou Zero Trust → Access → Applications → Self-hosted, com o endereço do Worker).
-2. Política: **Allow**, só o email do CEO. Login por código enviado por email ou Google.
-3. Copiar o **team domain** e o **Application Audience (AUD) Tag** para `wrangler.toml`
-   (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`) e o email do CEO em `ALLOWED_EMAILS`. Não são segredos.
-4. Publicar de novo: `npm run deploy`.
+1. Worker → Settings → Domains & Routes → workers.dev → ativar **Cloudflare Access**.
+   Na primeira vez, o Zero Trust pede um nome de equipa e um plano (Free chega).
+2. Na aplicação do Access, regra **Allow** → Include → Emails: os mesmos de `ALLOWED_EMAILS`.
+3. Copiar para `wrangler.toml` (não são segredos) e fazer push:
+   - `ACCESS_TEAM_DOMAIN`: Zero Trust → Settings → team domain (`<equipa>.cloudflareaccess.com`).
+   - `ACCESS_AUD`: Access → Applications → gg-feed-preview → *Application Audience (AUD) Tag*.
 
 A app confirma, em cada pedido, a assinatura do Access, a aplicação (AUD) e o email.
 
