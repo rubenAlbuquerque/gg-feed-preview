@@ -1,0 +1,7 @@
+# Copiar para .dev.vars (nunca partilhar). Só para correr neste computador.
+# Login local sem Cloudflare Access: só funciona em localhost.
+DEV_ALLOW_LOCAL=1
+# Modo demonstração (sem Drive). Pôr 0 para ler o Drive real.
+DEMO_MODE=1
+# Para ler o Drive real em local, a chave JSON da conta de serviço numa só linha:
+# GOOGLE_SERVICE_ACCOUNT_JSON={...}
