@@ -1,0 +1,38 @@
+name = "gg-feed-preview"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+# Endereço *.workers.dev ligado, mas a app recusa tudo sem login Cloudflare Access
+# (ver ACCESS_* abaixo). Sem endereços de pré-visualização públicos.
+workers_dev = true
+preview_urls = false
+
+# Compila os ecrãs React (web/) para ./dist antes de correr ou publicar.
+[build]
+command = "npm run build"
+watch_dir = "web/src"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+# O Worker corre antes de qualquer ficheiro: nada é servido sem login.
+run_worker_first = true
+
+[vars]
+BRAND_NAME = "Grand Gallery Lisboa"
+
+# Pastas no Drive da marca (IDs, não são segredos)
+FOLDER_RASCUNHOS = "1bHPQ9tKS4Qb_xbqtsDVZM3KJf2_wqGhn"
+FOLDER_CONTEUDO_FINAL = "1yO-ZSukoFels_6N2Vbttav5N34ByvutP"
+FOLDER_A_MELHORAR = "1IJ1QGK1T_u7Qmj3kr8jx3XVP3-ImBm59"
+
+# Cloudflare Access (preencher depois de ativar o Access; não são segredos)
+# ACCESS_TEAM_DOMAIN: ex. "https://NOME-DA-EQUIPA.cloudflareaccess.com"
+# ACCESS_AUD: "Application Audience (AUD) Tag" da aplicação Access
+# ALLOWED_EMAILS: emails autorizados, separados por vírgulas
+ACCESS_TEAM_DOMAIN = ""
+ACCESS_AUD = ""
+ALLOWED_EMAILS = ""
+
+# Segredo (NUNCA aqui nem no chat). Definir no terminal com:
+#   npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON
