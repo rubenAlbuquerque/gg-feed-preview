@@ -1,12 +1,13 @@
-// Testes com um Google Drive e um Cloudflare Access simulados (nada real é tocado).
+// Testes com um Google Drive e um login Google simulados (nada real é tocado).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
-import { _resetJwksCache, b64urlToBytes } from '../src/auth.js';
+import { _resetAuthCaches, b64urlToBytes, createSessionValue } from '../src/auth.js';
 import { _resetTokenCache } from '../src/drive.js';
 
-const TEAM = 'https://gg-test.cloudflareaccess.com';
-const AUD = 'aud-test-123';
+const CLIENT_ID = 'client-123.apps.googleusercontent.com';
+const CLIENT_SECRET = 'test-client-secret';
+const HOST = 'https://gg-feed-preview.example.workers.dev';
 const CEO = 'ceo@example.com';
 const IDS = {
   draft: 'DRAFT_FOLDER_0001',
@@ -17,7 +18,9 @@ const IDS = {
 const enc = new TextEncoder();
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 
-let accessKeys, saKeys, saPem, accessJwk;
+let googleKeys, saKeys, saPem, googleJwk;
+let nextIdClaims; // claims do próximo ID token que o Google simulado devolve
+let lastTokenRequest;
 let drive; // id -> file
 let calls;
 const realFetch = globalThis.fetch;
@@ -28,8 +31,8 @@ function baseEnv(extra = {}) {
     FOLDER_RASCUNHOS: IDS.draft,
     FOLDER_CONTEUDO_FINAL: IDS.final,
     FOLDER_A_MELHORAR: IDS.improve,
-    ACCESS_TEAM_DOMAIN: TEAM,
-    ACCESS_AUD: AUD,
+    GOOGLE_OAUTH_CLIENT_ID: CLIENT_ID,
+    GOOGLE_OAUTH_CLIENT_SECRET: CLIENT_SECRET,
     ALLOWED_EMAILS: CEO,
     GOOGLE_SERVICE_ACCOUNT_JSON: JSON.stringify({ client_email: 'sa@test.iam.gserviceaccount.com', private_key: saPem }),
     ASSETS: { fetch: async () => new Response('<html>app</html>', { headers: { 'content-type': 'text/html' } }) },
@@ -37,21 +40,24 @@ function baseEnv(extra = {}) {
   };
 }
 
-async function signJwt(payload, key = accessKeys.privateKey, kid = 'k1') {
+async function signJwt(payload, key = googleKeys.privateKey, kid = 'k1') {
   const h = b64url(enc.encode(JSON.stringify({ alg: 'RS256', kid, typ: 'JWT' })));
   const p = b64url(enc.encode(JSON.stringify(payload)));
   const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(`${h}.${p}`));
   return `${h}.${p}.${b64url(sig)}`;
 }
 
-async function accessToken(over = {}) {
+function idClaims(over = {}) {
   const now = Math.floor(Date.now() / 1000);
-  return signJwt({ aud: [AUD], iss: TEAM, email: CEO, exp: now + 3600, iat: now, ...over });
+  return { aud: CLIENT_ID, iss: 'https://accounts.google.com', email: CEO, email_verified: true, exp: now + 3600, iat: now, ...over };
 }
 
-async function req(path, { method = 'GET', body, headers = {}, token, host = 'https://gg-feed-preview.example.workers.dev', env } = {}) {
+// Sessão válida do CEO (como se tivesse feito login).
+const session = (email = CEO, env = baseEnv(), ttl) => createSessionValue(env, email, ttl);
+
+async function req(path, { method = 'GET', body, headers = {}, token, host = HOST, env } = {}) {
   const h = new Headers(headers);
-  if (token !== null) h.set('Cf-Access-Jwt-Assertion', token ?? (await accessToken()));
+  if (token !== null) h.append('cookie', `gg_session=${token ?? (await session())}`);
   if (body !== undefined) {
     h.set('content-type', 'application/json');
     if (!h.has('x-gg-app')) h.set('x-gg-app', '1');
@@ -99,11 +105,18 @@ async function mockFetch(input, init = {}) {
   calls.push(`${method} ${url.host}${url.pathname}`);
   const headers = new Headers(init.headers || {});
 
-  if (url.href === `${TEAM}/cdn-cgi/access/certs`) {
-    return Response.json({ keys: [accessJwk] });
+  if (url.href === 'https://www.googleapis.com/oauth2/v3/certs') {
+    return Response.json({ keys: [googleJwk] });
   }
   if (url.href === 'https://oauth2.googleapis.com/token') {
     const params = new URLSearchParams(init.body.toString());
+    if (params.get('grant_type') === 'authorization_code') {
+      lastTokenRequest = params;
+      if (params.get('code') !== 'good-code' || params.get('client_secret') !== CLIENT_SECRET) {
+        return Response.json({ error: 'invalid_grant' }, { status: 400 });
+      }
+      return Response.json({ access_token: 'user-token', id_token: await signJwt(nextIdClaims) });
+    }
     assert.equal(params.get('grant_type'), 'urn:ietf:params:oauth:grant-type:jwt-bearer');
     const [h, p, s] = params.get('assertion').split('.');
     const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', saKeys.publicKey, b64urlToBytes(s), enc.encode(`${h}.${p}`));
@@ -173,9 +186,9 @@ async function mockFetch(input, init = {}) {
 
 before(async () => {
   const alg = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
-  accessKeys = await crypto.subtle.generateKey(alg, true, ['sign', 'verify']);
+  googleKeys = await crypto.subtle.generateKey(alg, true, ['sign', 'verify']);
   saKeys = await crypto.subtle.generateKey(alg, true, ['sign', 'verify']);
-  accessJwk = { ...(await crypto.subtle.exportKey('jwk', accessKeys.publicKey)), kid: 'k1' };
+  googleJwk = { ...(await crypto.subtle.exportKey('jwk', googleKeys.publicKey)), kid: 'k1' };
   const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', saKeys.privateKey)).toString('base64');
   saPem = `-----BEGIN PRIVATE KEY-----\n${pkcs8.match(/.{1,64}/g).join('\n')}\n-----END PRIVATE KEY-----\n`;
   globalThis.fetch = mockFetch;
@@ -184,7 +197,9 @@ before(async () => {
 beforeEach(() => {
   seedDrive();
   calls = [];
-  _resetJwksCache();
+  _resetAuthCaches();
+  nextIdClaims = null;
+  lastTokenRequest = null;
   _resetTokenCache();
 });
 
@@ -192,36 +207,158 @@ after(() => {
   globalThis.fetch = realFetch;
 });
 
-// ---------- Login privado ----------
-test('sem Access configurado: recusa tudo (fecha por defeito)', async () => {
-  const env = baseEnv({ ACCESS_TEAM_DOMAIN: '', ACCESS_AUD: '' });
-  const api = await req('/api/feed', { env, token: null });
-  assert.equal(api.status, 503);
-  const page = await req('/', { env, token: null });
-  assert.equal(page.status, 503);
-  assert.match(await page.text(), /Acesso privado/);
+// ---------- Login privado (Google) ----------
+const getCookieFrom = (res, name) => {
+  for (const c of res.headers.getSetCookie()) {
+    const [kv] = c.split(';');
+    const [k, ...v] = kv.split('=');
+    if (k === name) return { value: v.join('='), raw: c };
+  }
+  return null;
+};
+
+// Faz /auth/login e devolve o que o browser levaria ao Google e de volta.
+async function startLogin(env = baseEnv()) {
+  const r = await req('/auth/login', { token: null, env });
+  assert.equal(r.status, 302);
+  const to = new URL(r.headers.get('location'));
+  const state = getCookieFrom(r, 'gg_oauth');
+  return { r, to, stateCookie: state };
+}
+
+async function callback(query, stateCookie, env = baseEnv()) {
+  const headers = stateCookie ? { cookie: `gg_oauth=${stateCookie}` } : {};
+  return req(`/auth/callback?${new URLSearchParams(query)}`, { token: null, headers, env });
+}
+
+test('sem login Google configurado: recusa tudo (fecha por defeito)', async () => {
+  for (const env of [
+    baseEnv({ GOOGLE_OAUTH_CLIENT_ID: '' }),
+    baseEnv({ GOOGLE_OAUTH_CLIENT_SECRET: '' }),
+    baseEnv({ ALLOWED_EMAILS: ' , ' }),
+  ]) {
+    assert.equal((await req('/api/feed', { env, token: null })).status, 503);
+    const page = await req('/', { env, token: null });
+    assert.equal(page.status, 503);
+    assert.match(await page.text(), /Acesso privado ainda não configurado/);
+    assert.equal((await req('/auth/login', { env, token: null })).status, 503);
+  }
 });
 
 test('DEV_ALLOW_LOCAL só funciona em localhost', async () => {
-  const env = baseEnv({ ACCESS_TEAM_DOMAIN: '', ACCESS_AUD: '', DEV_ALLOW_LOCAL: '1' });
+  const env = baseEnv({ GOOGLE_OAUTH_CLIENT_ID: '', DEV_ALLOW_LOCAL: '1' });
   assert.equal((await req('/api/config', { env, token: null })).status, 503);
   assert.equal((await req('/api/config', { env, token: null, host: 'http://localhost:8787' })).status, 200);
 });
 
-test('sem token: 401; token de outra app, expirado, de outro email ou com assinatura falsa: 403', async () => {
+test('sem sessão: API 401 e página com botão "Entrar com Google"', async () => {
   assert.equal((await req('/api/feed', { token: null })).status, 401);
-  assert.equal((await req('/api/feed', { token: await accessToken({ aud: ['outra-app'] }) })).status, 403);
-  assert.equal((await req('/api/feed', { token: await accessToken({ exp: 1000 }) })).status, 403);
-  assert.equal((await req('/api/feed', { token: await accessToken({ email: 'outra@pessoa.pt' }) })).status, 403);
-  assert.equal((await req('/api/feed', { token: await accessToken({ iss: 'https://evil.cloudflareaccess.com' }) })).status, 403);
-  const fake = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign']);
-  const now = Math.floor(Date.now() / 1000);
-  const forged = await signJwt({ aud: [AUD], iss: TEAM, email: CEO, exp: now + 60 }, fake.privateKey);
-  assert.equal((await req('/api/feed', { token: forged })).status, 403);
+  const page = await req('/', { token: null });
+  assert.equal(page.status, 401);
+  const html = await page.text();
+  assert.match(html, /href="\/auth\/login"/);
+  assert.match(html, /Entrar com Google/);
+  assert.doesNotMatch(page.headers.get('content-security-policy'), /script-src/);
 });
 
-test('lista de emails vazia: recusa', async () => {
-  assert.equal((await req('/api/feed', { env: baseEnv({ ALLOWED_EMAILS: '' }) })).status, 503);
+test('sessão falsa, expirada, alterada ou de email fora da lista: recusa', async () => {
+  const other = baseEnv({ GOOGLE_OAUTH_CLIENT_SECRET: 'outro-segredo' });
+  assert.equal((await req('/api/feed', { token: await session(CEO, other) })).status, 401, 'assinada com outra chave');
+  assert.equal((await req('/api/feed', { token: await session(CEO, baseEnv(), -10) })).status, 401, 'expirada');
+  assert.equal((await req('/api/feed', { token: 'abc.def' })).status, 401, 'lixo');
+  const [body, sig] = (await session()).split('.');
+  const tampered = Buffer.from(JSON.stringify({ v: 1, email: 'intruso@x.pt', exp: 9999999999 })).toString('base64url');
+  assert.equal((await req('/api/feed', { token: `${tampered}.${sig}` })).status, 401, 'conteúdo alterado');
+  assert.ok(body);
+  assert.equal((await req('/api/feed', { token: await session('outra@pessoa.pt') })).status, 403, 'fora da lista');
+  // Tirar o email da lista corta a sessão de imediato.
+  assert.equal((await req('/api/feed', { env: baseEnv({ ALLOWED_EMAILS: 'outra@pessoa.pt' }) })).status, 403);
+});
+
+test('login Google completo: PKCE, state, nonce e cookie de sessão', async () => {
+  const { r, to, stateCookie } = await startLogin();
+  assert.equal(to.origin + to.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
+  assert.equal(to.searchParams.get('client_id'), CLIENT_ID);
+  assert.equal(to.searchParams.get('redirect_uri'), `${HOST}/auth/callback`);
+  assert.equal(to.searchParams.get('scope'), 'openid email');
+  assert.equal(to.searchParams.get('code_challenge_method'), 'S256');
+  assert.ok(to.searchParams.get('state') && to.searchParams.get('nonce'));
+  assert.match(stateCookie.raw, /HttpOnly/);
+  assert.match(stateCookie.raw, /Secure/);
+  assert.match(stateCookie.raw, /SameSite=Lax/);
+  assert.ok(r.headers.get('cache-control').includes('no-store'));
+
+  nextIdClaims = idClaims({ email: 'CEO@Example.com', nonce: to.searchParams.get('nonce') });
+  const cb = await callback({ code: 'good-code', state: to.searchParams.get('state') }, stateCookie.value);
+  assert.equal(cb.status, 302);
+  assert.equal(cb.headers.get('location'), '/');
+  // PKCE: o verificador enviado ao Google corresponde ao desafio do início.
+  const verifier = lastTokenRequest.get('code_verifier');
+  const digest = Buffer.from(await crypto.subtle.digest('SHA-256', enc.encode(verifier))).toString('base64url');
+  assert.equal(digest, to.searchParams.get('code_challenge'));
+  assert.equal(lastTokenRequest.get('redirect_uri'), `${HOST}/auth/callback`);
+
+  const sess = getCookieFrom(cb, 'gg_session');
+  assert.ok(sess && sess.value);
+  assert.match(sess.raw, /HttpOnly/);
+  assert.match(sess.raw, /Secure/);
+  assert.equal(getCookieFrom(cb, 'gg_oauth').value, '', 'estado do login apagado');
+  const feed = await req('/api/feed', { token: sess.value });
+  assert.equal(feed.status, 200);
+});
+
+test('callback recusa: state trocado, sem cookie, código mau, nonce, conta não verificada, outra app, email fora da lista', async () => {
+  let { to, stateCookie } = await startLogin();
+  const state = to.searchParams.get('state');
+  const nonce = to.searchParams.get('nonce');
+
+  assert.equal((await callback({ code: 'good-code', state: 'outro' }, stateCookie.value)).status, 400);
+  assert.equal((await callback({ code: 'good-code', state }, null)).status, 400);
+  assert.equal((await callback({ error: 'access_denied', state }, stateCookie.value)).status, 403);
+
+  nextIdClaims = idClaims({ nonce });
+  assert.equal((await callback({ code: 'bad-code', state }, stateCookie.value)).status, 502);
+
+  for (const bad of [
+    idClaims({ nonce: 'outro' }),
+    idClaims({ nonce, email_verified: false }),
+    idClaims({ nonce, aud: 'outra-app.apps.googleusercontent.com' }),
+    idClaims({ nonce, iss: 'https://evil.example' }),
+    idClaims({ nonce, exp: 1000 }),
+  ]) {
+    nextIdClaims = bad;
+    const r = await callback({ code: 'good-code', state }, stateCookie.value);
+    assert.equal(r.status, 403, JSON.stringify(bad));
+    assert.ok(!getCookieFrom(r, 'gg_session'), 'sem sessão');
+  }
+
+  nextIdClaims = idClaims({ nonce, email: 'intruso@gmail.com' });
+  const r = await callback({ code: 'good-code', state }, stateCookie.value);
+  assert.equal(r.status, 403);
+  assert.match(await r.text(), /intruso@gmail\.com não tem acesso/);
+  assert.ok(!getCookieFrom(r, 'gg_session'));
+});
+
+test('ID token com assinatura falsa: recusa', async () => {
+  const { to, stateCookie } = await startLogin();
+  const fake = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign']);
+  const realKeys = googleKeys;
+  googleKeys = fake; // o Google simulado passa a assinar com uma chave que não está nos certificados
+  try {
+    nextIdClaims = idClaims({ nonce: to.searchParams.get('nonce') });
+    const r = await callback({ code: 'good-code', state: to.searchParams.get('state') }, stateCookie.value);
+    assert.equal(r.status, 403);
+  } finally {
+    googleKeys = realKeys;
+  }
+});
+
+test('sair: apaga o cookie de sessão', async () => {
+  const r = await req('/auth/logout');
+  assert.equal(r.status, 200);
+  const c = getCookieFrom(r, 'gg_session');
+  assert.equal(c.value, '');
+  assert.match(c.raw, /Max-Age=0/);
 });
 
 test('login válido: abre a app com cabeçalhos de privacidade', async () => {
@@ -344,7 +481,7 @@ test('sem chave Google: erro claro, sem expor segredos', async () => {
 test('modo demonstração: só em localhost', async () => {
   const env = baseEnv({ DEMO_MODE: '1' });
   assert.equal((await req('/api/feed', { env })).status, 503);
-  const local = baseEnv({ DEMO_MODE: '1', ACCESS_TEAM_DOMAIN: '', ACCESS_AUD: '', DEV_ALLOW_LOCAL: '1' });
+  const local = baseEnv({ DEMO_MODE: '1', GOOGLE_OAUTH_CLIENT_ID: '', DEV_ALLOW_LOCAL: '1' });
   const r = await req('/api/feed', { env: local, token: null, host: 'http://localhost:8787' });
   assert.equal(r.status, 200);
   assert.equal((await r.json()).pieces.length, 3);

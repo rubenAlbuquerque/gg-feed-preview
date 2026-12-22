@@ -2,7 +2,7 @@
 // Não publica, não partilha, não agenda, não comenta. Só lê Rascunhos e move peças
 // para Conteudo final (Gosto) ou A melhorar (Não gosto, com nota).
 
-import { authenticate, isLocalRequest } from './auth.js';
+import { authenticate, handleAuthRoute, isLocalRequest, privatePage } from './auth.js';
 import { DriveBackend, HttpError, isValidId } from './drive.js';
 import { DemoBackend } from './demo.js';
 
@@ -23,7 +23,11 @@ const SECURITY_HEADERS = {
 
 function withSecurity(res) {
   const r = new Response(res.body, res);
-  for (const [k, v] of Object.entries(SECURITY_HEADERS)) r.headers.set(k, v);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    // As páginas de login trazem a sua própria CSP (ainda mais restrita, sem scripts).
+    if (k === 'content-security-policy' && r.headers.has(k)) continue;
+    r.headers.set(k, v);
+  }
   return r;
 }
 
@@ -32,14 +36,6 @@ function json(data, status = 200) {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
   });
-}
-
-function denyPage(status, reason) {
-  const html = `<!doctype html><html lang="pt-PT"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-<title>Acesso privado</title></head><body style="font-family:system-ui,sans-serif;padding:2rem;max-width:30rem;margin:auto">
-<h1 style="font-size:1.3rem">Acesso privado</h1><p>${reason}</p><p>Esta app só abre com login autorizado.</p></body></html>`;
-  return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
 function getBackend(env, request) {
@@ -136,9 +132,14 @@ export default {
     const url = new URL(request.url);
     const isApi = url.pathname.startsWith('/api/');
 
+    const authRoute = await handleAuthRoute(request, env, url);
+    if (authRoute) return withSecurity(authRoute);
+
     const auth = await authenticate(request, env);
     if (!auth.ok) {
-      return withSecurity(isApi ? json({ error: auth.reason }, auth.status) : denyPage(auth.status, auth.reason));
+      return withSecurity(
+        isApi ? json({ error: auth.reason }, auth.status) : privatePage(auth.status, auth.reason, { loginButton: !!auth.login })
+      );
     }
 
     try {

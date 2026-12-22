@@ -2,8 +2,8 @@ name = "gg-feed-preview"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
 
-# Endereço *.workers.dev ligado, mas a app recusa tudo sem login Cloudflare Access
-# (ver ACCESS_* abaixo). Sem endereços de pré-visualização públicos.
+# Endereço *.workers.dev ligado, mas a app recusa tudo sem login Google
+# (ver segredos abaixo). Sem endereços de pré-visualização públicos.
 workers_dev = true
 preview_urls = false
 
@@ -26,14 +26,11 @@ FOLDER_RASCUNHOS = "1bHPQ9tKS4Qb_xbqtsDVZM3KJf2_wqGhn"
 FOLDER_CONTEUDO_FINAL = "1yO-ZSukoFels_6N2Vbttav5N34ByvutP"
 FOLDER_A_MELHORAR = "1IJ1QGK1T_u7Qmj3kr8jx3XVP3-ImBm59"
 
-# Cloudflare Access: acrescentar aqui DEPOIS de ativar o Access (não são segredos).
-# Enquanto faltarem, a app responde "Acesso privado" a tudo.
-# ACCESS_TEAM_DOMAIN = "NOME-DA-EQUIPA.cloudflareaccess.com"
-# ACCESS_AUD = "Application Audience (AUD) Tag da aplicação Access"
-
 # Segredos (NUNCA aqui nem no chat; o repositório é público).
 # Definir no painel (Worker → Settings → Variables and Secrets, tipo Secret)
 # ou no terminal com `npx wrangler secret put NOME`:
-#   GOOGLE_SERVICE_ACCOUNT_JSON  chave JSON da conta de serviço Google
-#   ALLOWED_EMAILS               emails autorizados, separados por vírgulas
-# Sem ALLOWED_EMAILS a app recusa todos os pedidos.
+#   GOOGLE_SERVICE_ACCOUNT_JSON  chave JSON da conta de serviço Google (ler o Drive)
+#   ALLOWED_EMAILS               contas Google autorizadas, separadas por vírgulas
+#   GOOGLE_OAUTH_CLIENT_ID       ID do cliente OAuth "Web application" (login Google)
+#   GOOGLE_OAUTH_CLIENT_SECRET   segredo desse cliente OAuth
+# Sem ALLOWED_EMAILS ou sem o cliente OAuth, a app responde "Acesso privado" a tudo.
