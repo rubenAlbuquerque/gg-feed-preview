@@ -478,6 +478,27 @@ test('sem chave Google: erro claro, sem expor segredos', async () => {
   assert.match((await r.json()).error, /GOOGLE_SERVICE_ACCOUNT_JSON/);
 });
 
+test('Drive API desligada: mensagem diz exatamente o que ligar', async () => {
+  const prev = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const u = new URL(typeof input === 'string' ? input : input.url);
+    if (u.hostname === 'www.googleapis.com' && u.pathname === '/drive/v3/files') {
+      return Response.json(
+        { error: { code: 403, status: 'PERMISSION_DENIED', errors: [{ reason: 'accessNotConfigured' }], details: [{ reason: 'SERVICE_DISABLED' }] } },
+        { status: 403 }
+      );
+    }
+    return prev(input, init);
+  };
+  try {
+    const r = await req('/api/feed');
+    assert.equal(r.status, 502);
+    assert.match((await r.json()).error, /Google Drive API está desligada/);
+  } finally {
+    globalThis.fetch = prev;
+  }
+});
+
 test('modo demonstração: só em localhost', async () => {
   const env = baseEnv({ DEMO_MODE: '1' });
   assert.equal((await req('/api/feed', { env })).status, 503);

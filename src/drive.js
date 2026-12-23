@@ -105,7 +105,25 @@ async function getAccessToken(env) {
   return tokenCache.token;
 }
 
-function driveErrorMessage(status) {
+// Motivo do erro dado pelo Google (ex. accessNotConfigured, SERVICE_DISABLED, insufficientFilePermissions).
+export function driveErrorReason(bodyText) {
+  try {
+    const e = JSON.parse(bodyText).error || {};
+    const reasons = [
+      ...(e.errors || []).map((x) => x.reason),
+      ...(e.details || []).map((x) => x.reason),
+      e.status,
+    ].filter(Boolean);
+    return reasons.join(',');
+  } catch {
+    return '';
+  }
+}
+
+export function driveErrorMessage(status, reason = '') {
+  if (/accessNotConfigured|SERVICE_DISABLED/i.test(reason)) {
+    return 'A Google Drive API está desligada no projeto da conta de serviço. Ligue-a em Google Cloud → APIs & Services → Google Drive API → Enable (pode levar alguns minutos).';
+  }
   if (status === 403) return 'Sem permissão no Drive. Confirme que as pastas estão partilhadas com a conta de serviço.';
   if (status === 404) return 'Ficheiro ou pasta não encontrado no Drive.';
   if (status === 429) return 'O Drive pediu para esperar. Tente de novo dentro de momentos.';
@@ -206,7 +224,11 @@ export class DriveBackend {
       body,
     });
     if (raw) return res;
-    if (!res.ok) throw new HttpError(res.status === 404 ? 404 : 502, driveErrorMessage(res.status));
+    if (!res.ok) {
+      const reason = driveErrorReason(await res.text().catch(() => ''));
+      console.error('drive_error', res.status, reason);
+      throw new HttpError(res.status === 404 ? 404 : 502, driveErrorMessage(res.status, reason));
+    }
     if (res.status === 204) return null;
     const text = await res.text();
     return text ? JSON.parse(text) : null;
