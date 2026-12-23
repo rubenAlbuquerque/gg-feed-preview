@@ -10,6 +10,12 @@ Não publica, não partilha, não agenda e não comenta. Não liga ao Instagram.
 - *Conteudo final* não é publicação.
 - O feed relê o Drive a cada 15 s, ao voltar à app e no botão ↻. Sem cache.
 
+**Visual.** O post fica igual ao do Instagram (fundo neutro, letra do sistema). A marca entra só na moldura da app:
+nome em Gloock, anel do avatar, botão *Conteudo final* e aviso de Anular, com Jet Black `#0B0907`, Biscuit Tan `#F6E1B8`
+e Garnet Red `#8E1B2E` (só destaque). Por baixo de cada post há uma faixa de revisão (pasta, tipo, 18+, avisos e os 2 botões),
+que não faz parte do Instagram. Claro e escuro seguem o telemóvel. Botões com pelo menos 44 px, ícones SVG e menos animação
+quando o telemóvel pede.
+
 ## Como pôr peças no Drive
 
 Uma subpasta por peça, dentro de **Rascunhos** (ou de outra das 3 pastas):
@@ -104,8 +110,9 @@ Para sair: abrir `/auth/logout`.
   - `components/PieceCard.jsx`: cartão da peça (carrossel, reel, legenda, 2 botões de mover).
   - `components/Toast.jsx`: aviso com Anular (10 s).
   - `components/Viewer.jsx`: ecrã inteiro.
+  - `components/Icons.jsx`: ícones SVG.
   - `api.js`: chamadas à API.
-  - `styles.css`: aspeto.
-- `web/public/`: ícone, manifest e robots.txt.
+  - `styles.css`: aspeto (cores da marca, claro e escuro).
+- `web/public/`: ícone, manifest, robots.txt e letras Gloock e Inter (`fonts/`, licença OFL; servidas pela própria app).
 - `dist/`: ecrãs compilados (gerado, não editar).
 - `test/worker.test.js`: testes.

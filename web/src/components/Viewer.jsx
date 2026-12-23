@@ -1,6 +1,7 @@
 // Ecrã inteiro: reel em 9:16 com som e controlos, ou carrossel com deslize, setas e teclado.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mediaUrl } from '../api.js';
+import Icon from './Icons.jsx';
 
 export default function Viewer({ piece, start = 0, onClose }) {
   const trackRef = useRef(null);
@@ -52,7 +53,7 @@ export default function Viewer({ piece, start = 0, onClose }) {
   return (
     <div id="viewer" className="viewer">
       <button id="viewer-close" className="viewer-close" type="button" aria-label="Fechar" onClick={onClose}>
-        ✕
+        <Icon name="close" size={20} />
       </button>
       <div id="viewer-track" className="viewer-track" ref={trackRef} onScroll={onScroll}>
         {piece.media.map((m) => (
@@ -67,12 +68,12 @@ export default function Viewer({ piece, start = 0, onClose }) {
       </div>
       {total > 1 && index > 0 && (
         <button type="button" className="nav-btn nav-prev viewer-nav" aria-label="Slide anterior" onClick={() => step(-1)}>
-          ‹
+          <Icon name="left" size={22} />
         </button>
       )}
       {total > 1 && index < total - 1 && (
         <button type="button" className="nav-btn nav-next viewer-nav" aria-label="Slide seguinte" onClick={() => step(1)}>
-          ›
+          <Icon name="right" size={22} />
         </button>
       )}
       <div id="viewer-count" className="viewer-count">

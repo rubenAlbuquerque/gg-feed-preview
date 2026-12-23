@@ -1,6 +1,7 @@
 // Uma peça no feed: cabeçalho, imagem/carrossel/reel, 2 botões de mover, legenda e avisos.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TYPE_LABEL, mediaUrl } from '../api.js';
+import Icon, { FOLDER_ICON, TYPE_ICON } from './Icons.jsx';
 
 function frameRatio(p) {
   if (p.type === 'reel') return 4 / 5; // no feed o reel aparece recortado; o ecrã inteiro mostra 9:16
@@ -116,107 +117,135 @@ export default function PieceCard({
   const cls = ['card', isNew && 'is-new', (leaving || gone) && 'leaving', gone && 'gone'].filter(Boolean).join(' ');
 
   return (
-    <article className={cls} data-id={p.id}>
-      <header className="card-head">
-        <div className="avatar" aria-hidden="true">
-          {initials}
-        </div>
-        <div className="head-text">
-          <div className="head-name">{brandName}</div>
-          <div className="head-piece">{p.name}</div>
-        </div>
-        <div className="badges">
-          <span className={`badge badge-${p.folder}`}>{here?.name || p.folder}</span>
-          <span className="badge badge-age">18+</span>
-        </div>
-      </header>
+    <article className={cls} data-id={p.id} aria-label={p.name}>
+      {/* Parte de cima: igual a um post do Instagram */}
+      <div className="post">
+        <header className="card-head">
+          <div className="avatar-ring" aria-hidden="true">
+            <div className="avatar">{initials}</div>
+          </div>
+          <div className="head-text">
+            <div className="head-name">{brandName}</div>
+            <div className="head-piece">{p.name}</div>
+          </div>
+        </header>
 
-      <div className="media" ref={mediaRef} style={{ aspectRatio: String(frameRatio(p)) }}>
-        {total === 0 ? (
-          <div className="media-empty">Sem imagens nem vídeo nesta pasta.</div>
-        ) : (
-          <>
-            <div className="track" ref={trackRef} onScroll={onScroll}>
-              {p.media.map((m, i) => (
-                <div className="slide" key={m.id}>
-                  {m.kind === 'video' ? (
-                    <video
-                      ref={(v) => {
-                        videoRefs.current[i] = v;
-                      }}
-                      src={mediaUrl(m.id)}
-                      playsInline
-                      loop
-                      muted
-                      preload="metadata"
-                    />
-                  ) : (
-                    <img src={mediaUrl(m.id)} alt={m.name || 'slide'} loading="lazy" decoding="async" />
-                  )}
-                </div>
-              ))}
-            </div>
-            {total > 1 && <div className="counter">{`${current + 1}/${total}`}</div>}
-            {total > 1 && current > 0 && (
-              <button type="button" className="nav-btn nav-prev" aria-label="Slide anterior" onClick={() => step(-1)}>
-                ‹
+        <div className="media" ref={mediaRef} style={{ aspectRatio: String(frameRatio(p)) }}>
+          {total === 0 ? (
+            <div className="media-empty">Sem imagens nem vídeo nesta pasta.</div>
+          ) : (
+            <>
+              <div className="track" ref={trackRef} onScroll={onScroll}>
+                {p.media.map((m, i) => (
+                  <div className="slide" key={m.id}>
+                    {m.kind === 'video' ? (
+                      <video
+                        ref={(v) => {
+                          videoRefs.current[i] = v;
+                        }}
+                        src={mediaUrl(m.id)}
+                        playsInline
+                        loop
+                        muted
+                        preload="metadata"
+                      />
+                    ) : (
+                      <img src={mediaUrl(m.id)} alt={m.name || 'slide'} loading="lazy" decoding="async" />
+                    )}
+                  </div>
+                ))}
+              </div>
+              {total > 1 && <div className="counter">{`${current + 1}/${total}`}</div>}
+              {total > 1 && current > 0 && (
+                <button type="button" className="nav-btn nav-prev" aria-label="Slide anterior" onClick={() => step(-1)}>
+                  <Icon name="left" size={18} />
+                </button>
+              )}
+              {total > 1 && current < total - 1 && (
+                <button type="button" className="nav-btn nav-next" aria-label="Slide seguinte" onClick={() => step(1)}>
+                  <Icon name="right" size={18} />
+                </button>
+              )}
+              {hasVideo && (
+                <button
+                  type="button"
+                  className="media-btn mute-btn"
+                  aria-label={muted ? 'Ligar o som' : 'Desligar o som'}
+                  aria-pressed={!muted}
+                  onClick={onToggleMute}
+                >
+                  <Icon name={muted ? 'mute' : 'volume'} size={16} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="media-btn expand-btn"
+                aria-label="Ver em ecrã inteiro"
+                onClick={() => onExpand(current)}
+              >
+                <Icon name="expand" size={16} />
               </button>
-            )}
-            {total > 1 && current < total - 1 && (
-              <button type="button" className="nav-btn nav-next" aria-label="Slide seguinte" onClick={() => step(1)}>
-                ›
-              </button>
-            )}
-            <div className="reel-tag">{TYPE_LABEL[p.type] || p.type}</div>
-            {hasVideo && (
-              <button type="button" className="media-btn mute-btn" aria-label="Som" onClick={onToggleMute}>
-                {muted ? '🔇' : '🔊'}
-              </button>
-            )}
-            <button
-              type="button"
-              className="media-btn expand-btn"
-              aria-label="Ecrã inteiro"
-              onClick={() => onExpand(current)}
-            >
-              ⤢
-            </button>
-          </>
+            </>
+          )}
+        </div>
+        <div className="dots" aria-hidden={total > 1 ? undefined : 'true'}>
+          {total > 1 &&
+            p.media.map((m, i) => (
+              <span key={m.id} className={i === current ? 'dot active' : 'dot'} onClick={() => goTo(i)} />
+            ))}
+        </div>
+
+        {p.caption && <Caption brandName={brandName} text={p.caption} />}
+      </div>
+
+      {/* Parte de baixo: só para rever. Não aparece no Instagram. */}
+      <section className="review" aria-label={`Rever ${p.name}`}>
+        <div className="review-meta">
+          <span className={`chip chip-${p.folder}`}>
+            <Icon name={FOLDER_ICON[p.folder]} size={14} />
+            {here?.name || p.folder}
+          </span>
+          <span className="chip">
+            <Icon name={TYPE_ICON[p.type] || 'image'} size={14} />
+            {TYPE_LABEL[p.type] || p.type}
+            {total > 1 ? ` · ${total}` : ''}
+          </span>
+          <span className="chip chip-age">18+</span>
+        </div>
+
+        {p.warnings?.length > 0 && (
+          <ul className="warnings">
+            {p.warnings.map((w) => (
+              <li key={w}>
+                <Icon name="alert" size={15} />
+                <span>{w}</span>
+              </li>
+            ))}
+          </ul>
         )}
-      </div>
-      <div className="dots">
-        {total > 1 &&
-          p.media.map((m, i) => (
-            <span key={m.id} className={i === current ? 'dot active' : 'dot'} onClick={() => goTo(i)} />
+        <p className="checklist">
+          <Icon name="info" size={15} />
+          <span>Antes de publicar, confirmar sala, preço, lotação, licença, DJ e data.</span>
+        </p>
+
+        {/* Únicas ações: mover para uma das outras duas pastas */}
+        <div className="move-label">Mover para</div>
+        <div className="actions">
+          {targets.map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              className={`btn btn-to-${f.key}${f.key === 'final' ? ' btn-primary' : ''}`}
+              data-to={f.key}
+              disabled={leaving || gone}
+              onClick={() => onMove(f.key)}
+            >
+              <Icon name={FOLDER_ICON[f.key]} size={18} />
+              <span>{f.name}</span>
+            </button>
           ))}
-      </div>
-
-      {/* Únicas ações: mover para uma das outras duas pastas */}
-      <div className="actions">
-        {targets.map((f) => (
-          <button
-            key={f.key}
-            type="button"
-            className={`btn btn-to-${f.key}`}
-            data-to={f.key}
-            disabled={leaving || gone}
-            onClick={() => onMove(f.key)}
-          >
-            {f.name}
-          </button>
-        ))}
-      </div>
-
-      {p.caption && <Caption brandName={brandName} text={p.caption} />}
-
-      {p.warnings?.length > 0 && (
-        <ul className="warnings">
-          {p.warnings.map((w) => (
-            <li key={w}>{w}</li>
-          ))}
-        </ul>
-      )}
-      <div className="checklist">Antes de publicar, confirmar: sala, preço, lotação, licença, DJ e data.</div>
+        </div>
+      </section>
     </article>
   );
 }

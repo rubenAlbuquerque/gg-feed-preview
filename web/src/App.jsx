@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, pieceSig } from './api.js';
 import PieceCard from './components/PieceCard.jsx';
 import Toast from './components/Toast.jsx';
+import Icon, { FOLDER_ICON } from './components/Icons.jsx';
 import Viewer from './components/Viewer.jsx';
 
 const FOLDERS = [
@@ -171,58 +172,68 @@ export default function App() {
   return (
     <>
       <div className="app">
-        <header className="topbar">
-          <div className="topbar-title">
-            <strong id="brand">{config.brandName}</strong>
-            <span className="topbar-sub">Pré-visualização privada · não publica</span>
+        <header className="appbar">
+          <div className="topbar">
+            <div className="topbar-title">
+              <strong id="brand" className="wordmark">
+                {config.brandName}
+              </strong>
+              <span className="topbar-sub">
+                <Icon name="lock" size={12} />
+                Pré-visualização privada · não publica
+              </span>
+            </div>
+            <div className="topbar-right">
+              <span className="updated" aria-live="polite">
+                {updatedAt?.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}
+              </span>
+              <button
+                id="refresh"
+                className={`icon-btn${loading ? ' spin' : ''}`}
+                type="button"
+                aria-label="Atualizar feed"
+                onClick={loadFeed}
+              >
+                <Icon name="refresh" size={20} />
+              </button>
+            </div>
           </div>
-          <div className="topbar-right">
-            <span className="updated" aria-live="polite">
-              {updatedAt?.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-            </span>
-            <button
-              id="refresh"
-              className={`icon-btn${loading ? ' spin' : ''}`}
-              type="button"
-              aria-label="Atualizar feed"
-              onClick={loadFeed}
-            >
-              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-                <path fill="currentColor" d="M12 4a8 8 0 0 1 7.75 6h-2.1A6 6 0 1 0 18 14h2.05A8 8 0 1 1 12 4zm7-1v6h-6l2.2-2.2L19 3z" />
-              </svg>
-            </button>
-          </div>
-        </header>
 
-        <nav className="tabs" role="tablist">
-          {config.folders.map(({ key, name }) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              data-tab={key}
-              className={`tab${tab === key ? ' active' : ''}`}
-              aria-selected={tab === key}
-              onClick={() => setTab(key)}
-            >
-              {name} <span className="count">{lists ? `(${count(key)})` : ''}</span>
-            </button>
-          ))}
-        </nav>
+          <nav className="tabs" role="tablist" aria-label="Pastas do Drive">
+            {config.folders.map(({ key, name }) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                data-tab={key}
+                className={`tab${tab === key ? ' active' : ''}`}
+                aria-selected={tab === key}
+                onClick={() => setTab(key)}
+              >
+                <span className="tab-name">{name}</span>
+                {lists && <span className="count">{count(key)}</span>}
+              </button>
+            ))}
+          </nav>
+        </header>
 
         {config.mode === 'demo' && (
           <div className="banner banner-info">
-            Modo demonstração neste computador: imagens de exemplo, sem ligação ao Drive.
+            <Icon name="info" size={16} />
+            <span>Modo demonstração neste computador: imagens de exemplo, sem ligação ao Drive.</span>
           </div>
         )}
         {banner && (
           <div id="banner" className="banner banner-error" role="alert">
-            {banner.message}
-            {banner.session && (
-              <button type="button" onClick={() => location.reload()}>
-                Entrar de novo
-              </button>
-            )}
+            <Icon name="alert" size={16} />
+            <span>
+              {banner.message}
+              {banner.session && (
+                <button type="button" onClick={() => location.reload()}>
+                  Entrar de novo
+                </button>
+              )}
+            </span>
           </div>
         )}
 
@@ -245,13 +256,27 @@ export default function App() {
               />
             ))}
           </div>
-          {lists === null && !banner && <div className="empty">A carregar o feed…</div>}
+          {lists === null && !banner && (
+            <div className="feed" aria-busy="true" aria-label="A carregar o feed">
+              {[0, 1].map((i) => (
+                <div key={i} className="card skeleton" aria-hidden="true">
+                  <div className="sk-head">
+                    <span className="sk sk-avatar" />
+                    <span className="sk sk-line" />
+                  </div>
+                  <div className="sk sk-media" />
+                  <div className="sk sk-line sk-wide" />
+                </div>
+              ))}
+            </div>
+          )}
           {lists !== null && count(tab) === 0 && (
             <div className="empty">
-              <p>
-                <strong>{EMPTY_TEXT[tab]}</strong>
-              </p>
-              <p>
+              <div className="empty-icon">
+                <Icon name={FOLDER_ICON[tab] || 'inbox'} size={26} />
+              </div>
+              <p className="empty-title">{EMPTY_TEXT[tab]}</p>
+              <p className="empty-text">
                 Cada carrossel, reel ou imagem fica numa subpasta de <em>{folderName(tab)}</em> no Drive. O feed
                 atualiza sozinho.
               </p>
