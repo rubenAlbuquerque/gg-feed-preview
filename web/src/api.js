@@ -35,22 +35,3 @@ export const mediaUrl = (id) => `/api/media/${encodeURIComponent(id)}`;
 export const pieceSig = (p) => JSON.stringify([p.modifiedTime, p.caption, p.media.map((m) => m.id), p.warnings]);
 
 export const TYPE_LABEL = { carousel: 'Carrossel', reel: 'Reel', post: 'Imagem', empty: 'Vazia' };
-
-// Histórico de decisões: só neste telemóvel.
-const HISTORY_KEY = 'gg-feed-history-v1';
-
-export function loadHistory() {
-  try {
-    return JSON.parse(localStorage.getItem(HISTORY_KEY)) || [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveHistory(list) {
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 100)));
-  } catch {
-    /* sem espaço */
-  }
-}

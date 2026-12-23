@@ -83,12 +83,17 @@ function seedDrive() {
   addFile({ id: 'PIECE_REEL_00001', name: 'Teste reel', mimeType: 'application/vnd.google-apps.folder', parents: [IDS.draft], createdTime: '2026-12-22T10:00:00Z' });
   addFile({ id: 'MEDIA_R_VIDEO_01', name: 'reel.mp4', mimeType: 'video/mp4', parents: ['PIECE_REEL_00001'], content: '0123456789abcdef', videoMediaMetadata: { width: 1080, height: 1920 } });
   addFile({ id: 'CAPTION_DOC_0001', name: 'Legenda reel', mimeType: 'application/vnd.google-apps.document', parents: ['PIECE_REEL_00001'], content: 'Texto do doc' });
-  // Pasta vazia e ficheiro solto
+  // Pasta vazia e ficheiros soltos (não são peças: imagem solta, calendário, textos .md)
   addFile({ id: 'PIECE_EMPTY_0001', name: 'Vazia', mimeType: 'application/vnd.google-apps.folder', parents: [IDS.draft], createdTime: '2026-12-19T10:00:00Z' });
   addFile({ id: 'LOOSE_IMAGE_0001', name: 'solta.png', mimeType: 'image/png', parents: [IDS.draft], content: 'png', createdTime: '2026-12-18T10:00:00Z' });
-  // Peça já em Conteudo final e ficheiro fora das pastas
+  addFile({ id: 'LOOSE_CALENDAR_1', name: 'Calendario rascunho', mimeType: 'application/vnd.google-apps.spreadsheet', parents: [IDS.draft] });
+  addFile({ id: 'LOOSE_MD_000001', name: 'qa.md', mimeType: 'text/markdown', parents: [IDS.draft], content: '# qa' });
+  // Peças já em Conteudo final e em A melhorar (com uma nota.txt antiga) e ficheiro fora das pastas
   addFile({ id: 'PIECE_FINAL_0001', name: 'Já final', mimeType: 'application/vnd.google-apps.folder', parents: [IDS.final] });
   addFile({ id: 'MEDIA_F_00000001', name: 'f.jpg', mimeType: 'image/jpeg', parents: ['PIECE_FINAL_0001'], content: 'final' });
+  addFile({ id: 'PIECE_IMPROVE_01', name: 'Para corrigir', mimeType: 'application/vnd.google-apps.folder', parents: [IDS.improve] });
+  addFile({ id: 'MEDIA_I_00000001', name: 'i.jpg', mimeType: 'image/jpeg', parents: ['PIECE_IMPROVE_01'], content: 'improve' });
+  addFile({ id: 'OLD_NOTE_000001', name: 'nota.txt', mimeType: 'text/plain', parents: ['PIECE_IMPROVE_01'], content: 'Nota: antiga' });
   addFile({ id: 'SECRET_FILE_0001', name: 'privado.jpg', mimeType: 'image/jpeg', parents: [IDS.other], content: 'secret' });
   // Peça apagada (lixo)
   addFile({ id: 'PIECE_TRASH_0001', name: 'No lixo', mimeType: 'application/vnd.google-apps.folder', parents: [IDS.draft], trashed: true });
@@ -143,8 +148,10 @@ async function mockFetch(input, init = {}) {
   if (list && method === 'GET') {
     const q = url.searchParams.get('q');
     const parents = [...q.matchAll(/'([^']+)' in parents/g)].map((m) => m[1]);
+    const onlyMime = q.match(/mimeType = '([^']+)'/)?.[1];
     const files = Object.values(drive)
       .filter((f) => !f.trashed && f.parents.some((p) => parents.includes(p)))
+      .filter((f) => !onlyMime || f.mimeType === onlyMime)
       .map((f) => pick(f));
     return Response.json({ files });
   }
@@ -368,15 +375,31 @@ test('login válido: abre a app com cabeçalhos de privacidade', async () => {
   assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/);
 });
 
-// ---------- Leitura do Drive ----------
-test('feed: lê Rascunhos em direto, classifica carrossel/reel/imagem e ordena slides', async () => {
+// ---------- Leitura do Drive: 3 pastas ----------
+const folderNames = (folders) => Object.fromEntries(Object.entries(folders).map(([k, v]) => [k, v.map((p) => p.name)]));
+const where = (id) => drive[id].parents;
+const move = (id, body, opts = {}) => req(`/api/pieces/${id}/move`, { method: 'POST', body, ...opts });
+
+test('config: 3 tabs pela ordem A melhorar | Rascunhos | Conteudo final', async () => {
+  const c = await (await req('/api/config')).json();
+  assert.deepEqual(c.folders.map((f) => f.name), ['A melhorar', 'Rascunhos', 'Conteudo final']);
+  assert.ok(!('noteMax' in c));
+});
+
+test('feed: lê as 3 pastas em direto; só subpastas de peça, nunca ficheiros soltos', async () => {
   const r = await req('/api/feed');
   assert.equal(r.status, 200);
   assert.equal(r.headers.get('cache-control'), 'no-store');
-  const { pieces } = await r.json();
-  assert.deepEqual(pieces.map((p) => p.name), ['Teste reel', 'Teste carrossel', 'Vazia', 'solta.png']);
-  const [reel, carousel, empty, loose] = pieces;
+  const { folders } = await r.json();
+  assert.deepEqual(Object.keys(folders), ['improve', 'draft', 'final']);
+  assert.deepEqual(folderNames(folders), {
+    improve: ['Para corrigir'],
+    draft: ['Teste reel', 'Teste carrossel', 'Vazia'],
+    final: ['Já final'],
+  });
+  const [reel, carousel, empty] = folders.draft;
   assert.equal(reel.type, 'reel');
+  assert.equal(reel.folder, 'draft');
   assert.equal(reel.caption, 'Texto do doc');
   assert.equal(reel.media[0].kind, 'video');
   assert.equal(carousel.type, 'carousel');
@@ -384,19 +407,24 @@ test('feed: lê Rascunhos em direto, classifica carrossel/reel/imagem e ordena s
   assert.equal(carousel.caption, 'Legenda de teste\nlinha 2');
   assert.equal(empty.type, 'empty');
   assert.ok(empty.warnings.some((w) => /Sem imagens/.test(w)));
-  assert.equal(loose.type, 'post');
-  assert.ok(!pieces.some((p) => p.name === 'Já final' || p.name === 'No lixo'));
+  assert.equal(folders.final[0].folder, 'final');
+  assert.equal(folders.improve[0].folder, 'improve');
+  assert.equal(folders.improve[0].caption, null, 'nota.txt antiga não é legenda');
+  const all = Object.values(folders).flat().map((p) => p.name);
+  for (const n of ['solta.png', 'Calendario rascunho', 'qa.md', 'No lixo']) assert.ok(!all.includes(n), n);
 });
 
 test('feed reflete mudanças no Drive no pedido seguinte (sem cache)', async () => {
   await req('/api/feed');
-  addFile({ id: 'PIECE_NEW_000001', name: 'Nova', mimeType: 'application/vnd.google-apps.folder', parents: [IDS.draft], createdTime: '2026-12-23T10:00:00Z' });
+  addFile({ id: 'PIECE_NEW_000001', name: 'Nova', mimeType: 'application/vnd.google-apps.folder', parents: [IDS.final], createdTime: '2026-12-23T10:00:00Z' });
   addFile({ id: 'MEDIA_NEW_000001', name: '01.jpg', mimeType: 'image/jpeg', parents: ['PIECE_NEW_000001'], content: 'x' });
-  const { pieces } = await (await req('/api/feed')).json();
-  assert.equal(pieces[0].name, 'Nova');
+  drive.PIECE_REEL_00001.parents = [IDS.improve];
+  const { folders } = await (await req('/api/feed')).json();
+  assert.equal(folders.final[0].name, 'Nova');
+  assert.deepEqual(folders.improve.map((p) => p.name).sort(), ['Para corrigir', 'Teste reel']);
 });
 
-test('média: serve só ficheiros dentro de Rascunhos, com suporte a Range para vídeo', async () => {
+test('média: serve imagens e vídeos de peças das 3 pastas, com Range; nada de fora', async () => {
   const ok = await req('/api/media/MEDIA_C_01_00001');
   assert.equal(ok.status, 200);
   assert.equal(await ok.text(), 'img1');
@@ -404,72 +432,84 @@ test('média: serve só ficheiros dentro de Rascunhos, com suporte a Range para 
   assert.equal(part.status, 206);
   assert.equal(await part.text(), '0123');
   assert.equal(part.headers.get('content-range'), 'bytes 0-3/16');
-  assert.equal((await req('/api/media/LOOSE_IMAGE_0001')).status, 200);
+  assert.equal(await (await req('/api/media/MEDIA_F_00000001')).text(), 'final');
+  assert.equal(await (await req('/api/media/MEDIA_I_00000001')).text(), 'improve');
+  assert.equal((await req('/api/media/LOOSE_IMAGE_0001')).status, 404, 'solto não é peça');
   assert.equal((await req('/api/media/SECRET_FILE_0001')).status, 404);
-  assert.equal((await req('/api/media/MEDIA_F_00000001')).status, 404);
   assert.equal((await req('/api/media/CAPTION_C_000001')).status, 404);
   assert.equal((await req('/api/media/..%2F..%2Fx')).status, 400);
 });
 
-// ---------- Gosto / Não gosto / Anular ----------
-test('Gosto: move a subpasta para Conteudo final (move, não copia)', async () => {
-  const r = await req('/api/pieces/PIECE_CAROUSEL_01/decision', { method: 'POST', body: { decision: 'like' } });
+// ---------- Mover entre as 3 pastas ----------
+test('mover: cada peça vai para qualquer das outras 2 pastas (move a subpasta, não copia)', async () => {
+  const steps = [
+    ['draft', 'final'],
+    ['final', 'improve'],
+    ['improve', 'draft'],
+    ['draft', 'improve'],
+    ['improve', 'final'],
+    ['final', 'draft'],
+  ];
+  for (const [from, to] of steps) {
+    const r = await move('PIECE_CAROUSEL_01', { from, to });
+    assert.equal(r.status, 200, `${from} -> ${to}`);
+    const body = await r.json();
+    assert.equal(body.from, from);
+    assert.equal(body.to, to);
+    assert.deepEqual(where('PIECE_CAROUSEL_01'), [IDS[to]]);
+    const { folders } = await (await req('/api/feed')).json();
+    assert.ok(folders[to].some((p) => p.id === 'PIECE_CAROUSEL_01'));
+    assert.ok(!folders[from].some((p) => p.id === 'PIECE_CAROUSEL_01'));
+  }
+  assert.equal(Object.values(drive).filter((f) => f.name === 'Teste carrossel').length, 1, 'sem cópias');
+  // Os slides e a legenda continuam dentro da subpasta.
+  assert.deepEqual(where('MEDIA_C_01_00001'), ['PIECE_CAROUSEL_01']);
+  assert.deepEqual(where('CAPTION_C_000001'), ['PIECE_CAROUSEL_01']);
+});
+
+test('mover para A melhorar: só move, sem nota e sem nota.txt', async () => {
+  const before = Object.keys(drive).length;
+  const r = await move('PIECE_REEL_00001', { from: 'draft', to: 'improve' });
   assert.equal(r.status, 200);
-  const body = await r.json();
-  assert.equal(body.destination, 'Conteudo final');
-  assert.deepEqual(drive.PIECE_CAROUSEL_01.parents, [IDS.final]);
-  assert.equal(Object.values(drive).filter((f) => f.name === 'Teste carrossel').length, 1);
-  const { pieces } = await (await req('/api/feed')).json();
-  assert.ok(!pieces.some((p) => p.id === 'PIECE_CAROUSEL_01'));
+  assert.deepEqual(where('PIECE_REEL_00001'), [IDS.improve]);
+  assert.equal(Object.keys(drive).length, before, 'nenhum ficheiro criado');
+  assert.ok(!calls.some((c) => c.includes('/upload/')), 'nenhum upload');
 });
 
-test('Não gosto: exige nota curta, grava nota.txt dentro da peça e move para A melhorar', async () => {
-  assert.equal((await req('/api/pieces/PIECE_REEL_00001/decision', { method: 'POST', body: { decision: 'dislike' } })).status, 400);
-  assert.equal((await req('/api/pieces/PIECE_REEL_00001/decision', { method: 'POST', body: { decision: 'dislike', note: '   ' } })).status, 400);
-  assert.equal((await req('/api/pieces/PIECE_REEL_00001/decision', { method: 'POST', body: { decision: 'dislike', note: 'x'.repeat(141) } })).status, 400);
-  assert.deepEqual(drive.PIECE_REEL_00001.parents, [IDS.draft], 'nada mexe sem nota válida');
-
-  const r = await req('/api/pieces/PIECE_REEL_00001/decision', { method: 'POST', body: { decision: 'dislike', note: 'Som alto demais no início' } });
-  assert.equal(r.status, 200);
-  const { noteId, destination } = await r.json();
-  assert.equal(destination, 'A melhorar');
-  assert.deepEqual(drive.PIECE_REEL_00001.parents, [IDS.improve]);
-  assert.equal(drive[noteId].name, 'nota.txt');
-  assert.deepEqual(drive[noteId].parents, ['PIECE_REEL_00001']);
-  assert.match(drive[noteId].content, /Nota: Som alto demais no início/);
-});
-
-test('Não gosto num ficheiro solto: nota fica ao lado, em A melhorar', async () => {
-  const r = await req('/api/pieces/LOOSE_IMAGE_0001/decision', { method: 'POST', body: { decision: 'dislike', note: 'Imagem escura' } });
-  const { noteId } = await r.json();
-  assert.deepEqual(drive.LOOSE_IMAGE_0001.parents, [IDS.improve]);
-  assert.equal(drive[noteId].name, 'solta.png - nota.txt');
-  assert.deepEqual(drive[noteId].parents, [IDS.improve]);
-});
-
-test('Anular: volta a Rascunhos e manda a nota para o lixo', async () => {
-  const r = await req('/api/pieces/PIECE_REEL_00001/decision', { method: 'POST', body: { decision: 'dislike', note: 'Teste' } });
-  const { noteId } = await r.json();
-  const u = await req('/api/pieces/PIECE_REEL_00001/undo', { method: 'POST', body: { noteId } });
+test('Anular: o mesmo movimento ao contrário devolve a peça à pasta de onde saiu', async () => {
+  await move('PIECE_FINAL_0001', { from: 'final', to: 'improve' });
+  const u = await move('PIECE_FINAL_0001', { from: 'improve', to: 'final' });
   assert.equal(u.status, 200);
-  assert.deepEqual(drive.PIECE_REEL_00001.parents, [IDS.draft]);
-  assert.equal(drive[noteId].trashed, true);
-  const { pieces } = await (await req('/api/feed')).json();
-  assert.ok(pieces.some((p) => p.id === 'PIECE_REEL_00001'));
+  assert.deepEqual(where('PIECE_FINAL_0001'), [IDS.final]);
 });
 
-test('não mexe em peças fora de Rascunhos nem em pastas de sistema', async () => {
-  assert.equal((await req('/api/pieces/PIECE_FINAL_0001/decision', { method: 'POST', body: { decision: 'like' } })).status, 409);
-  assert.equal((await req(`/api/pieces/${IDS.draft}/decision`, { method: 'POST', body: { decision: 'like' } })).status, 409);
-  assert.equal((await req('/api/pieces/SECRET_FILE_0001/undo', { method: 'POST', body: {} })).status, 409);
-  assert.equal((await req('/api/pieces/PIECE_CAROUSEL_01/decision', { method: 'POST', body: { decision: 'publish' } })).status, 400);
+test('mover recusa: destino inválido, mesma pasta, peça já mudou, ficheiro solto, pastas de sistema, fora das 3', async () => {
+  assert.equal((await move('PIECE_CAROUSEL_01', { to: 'publish' })).status, 400);
+  assert.equal((await move('PIECE_CAROUSEL_01', {})).status, 400);
+  assert.equal((await move('PIECE_CAROUSEL_01', { to: 'final', from: 'x' })).status, 400);
+  assert.equal((await move('PIECE_CAROUSEL_01', { to: 'draft' })).status, 409, 'já está lá');
+  assert.equal((await move('PIECE_CAROUSEL_01', { from: 'final', to: 'improve' })).status, 409, 'a app via-a noutra pasta');
+  assert.equal((await move('LOOSE_IMAGE_0001', { to: 'final' })).status, 409, 'solto não é peça');
+  assert.equal((await move(IDS.draft, { to: 'final' })).status, 409, 'pasta de sistema');
+  assert.equal((await move('MEDIA_C_01_00001', { to: 'final' })).status, 409, 'slide sozinho');
+  assert.equal((await move('SECRET_FILE_0001', { to: 'final' })).status, 409);
+  assert.deepEqual(where('PIECE_CAROUSEL_01'), [IDS.draft]);
+  assert.deepEqual(where('LOOSE_IMAGE_0001'), [IDS.draft]);
+  assert.deepEqual(where(IDS.draft), ['ROOT']);
+});
+
+test('rotas antigas (Gosto/Não gosto/undo) já não existem', async () => {
+  assert.equal((await req('/api/pieces/PIECE_CAROUSEL_01/decision', { method: 'POST', body: { decision: 'like' } })).status, 404);
+  assert.equal((await req('/api/pieces/PIECE_CAROUSEL_01/undo', { method: 'POST', body: {} })).status, 404);
+  assert.deepEqual(where('PIECE_CAROUSEL_01'), [IDS.draft]);
 });
 
 test('escritas só da própria app: outra origem ou sem cabeçalho = 403; GET = 405', async () => {
-  assert.equal((await req('/api/pieces/PIECE_CAROUSEL_01/decision', { method: 'POST', body: { decision: 'like' }, headers: { origin: 'https://evil.example' } })).status, 403);
-  assert.equal((await req('/api/pieces/PIECE_CAROUSEL_01/decision', { method: 'POST', body: { decision: 'like' }, headers: { 'x-gg-app': '0' } })).status, 403);
-  assert.equal((await req('/api/pieces/PIECE_CAROUSEL_01/decision')).status, 405);
-  assert.deepEqual(drive.PIECE_CAROUSEL_01.parents, [IDS.draft]);
+  assert.equal((await move('PIECE_CAROUSEL_01', { to: 'final' }, { headers: { origin: 'https://evil.example' } })).status, 403);
+  assert.equal((await move('PIECE_CAROUSEL_01', { to: 'final' }, { headers: { 'x-gg-app': '0' } })).status, 403);
+  assert.equal((await req('/api/pieces/PIECE_CAROUSEL_01/move')).status, 405);
+  assert.equal((await move('PIECE_CAROUSEL_01', { to: 'final' }, { token: null })).status, 401, 'sem login');
+  assert.deepEqual(where('PIECE_CAROUSEL_01'), [IDS.draft]);
 });
 
 test('sem chave Google: erro claro, sem expor segredos', async () => {
@@ -503,13 +543,21 @@ test('modo demonstração: só em localhost', async () => {
   const env = baseEnv({ DEMO_MODE: '1' });
   assert.equal((await req('/api/feed', { env })).status, 503);
   const local = baseEnv({ DEMO_MODE: '1', GOOGLE_OAUTH_CLIENT_ID: '', DEV_ALLOW_LOCAL: '1' });
-  const r = await req('/api/feed', { env: local, token: null, host: 'http://localhost:8787' });
+  const host = 'http://localhost:8787';
+  const r = await req('/api/feed', { env: local, token: null, host });
   assert.equal(r.status, 200);
-  assert.equal((await r.json()).pieces.length, 3);
+  const { folders } = await r.json();
+  assert.deepEqual([folders.improve.length, folders.draft.length, folders.final.length], [1, 3, 1]);
+  const id = folders.draft[0].id;
+  const m = await req(`/api/pieces/${id}/move`, { method: 'POST', body: { from: 'draft', to: 'final' }, env: local, token: null, host });
+  assert.equal(m.status, 200);
+  const after = (await (await req('/api/feed', { env: local, token: null, host })).json()).folders;
+  assert.ok(after.final.some((p) => p.id === id));
+  await req(`/api/pieces/${id}/move`, { method: 'POST', body: { from: 'final', to: 'draft' }, env: local, token: null, host });
 });
 
 test('nunca chama a API da Cloudflare nem serviços de publicação', async () => {
   await req('/api/feed');
-  await req('/api/pieces/PIECE_CAROUSEL_01/decision', { method: 'POST', body: { decision: 'like' } });
+  await move('PIECE_CAROUSEL_01', { from: 'draft', to: 'final' });
   assert.ok(!calls.some((c) => /instagram|facebook|graph|api\.cloudflare\.com/i.test(c)));
 });

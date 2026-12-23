@@ -1,16 +1,18 @@
 # Grand Gallery Lisboa: pré-visualização privada do feed
 
-App para telemóvel que mostra os **rascunhos** do Drive da marca como um feed vertical, só para o CEO.
+App para telemóvel que mostra as peças das 3 pastas do Drive da marca como um feed vertical, só para o CEO.
 Não publica, não partilha, não agenda e não comenta. Não liga ao Instagram.
 
-- **Gosto**: move a subpasta da peça de *Rascunhos* para *Conteudo final* (move, não copia). Conteudo final não é publicação.
-- **Não gosto**: pede uma nota curta (até 140 caracteres), grava `nota.txt` dentro da peça e move-a para *A melhorar*.
-- **Anular** (10 s): devolve a peça a *Rascunhos* e manda a `nota.txt` para o lixo do Drive.
+- **3 tabs**, pela ordem: *A melhorar* | *Rascunhos* | *Conteudo final*. Cada tab mostra as peças dessa pasta.
+- Cada peça tem **2 botões** com o nome das outras duas pastas. Um toque move a subpasta inteira da peça para essa pasta (move, não copia). Igual em todas as tabs.
+- Mover para *A melhorar* só move: não pede nota nem grava ficheiros.
+- **Anular** (10 s): devolve a peça à pasta de onde saiu.
+- *Conteudo final* não é publicação.
 - O feed relê o Drive a cada 15 s, ao voltar à app e no botão ↻. Sem cache.
 
 ## Como pôr peças no Drive
 
-Uma subpasta por peça, dentro de **Rascunhos**:
+Uma subpasta por peça, dentro de **Rascunhos** (ou de outra das 3 pastas):
 
 ```
 Rascunhos/
@@ -25,7 +27,7 @@ Rascunhos/
 - 1 vídeo sozinho: **Reel**. Várias imagens ou vídeos: **Carrossel**. 1 imagem: **Imagem**.
 - Imagens: JPG, PNG ou WEBP. Vídeo: MP4 (H.264) toca em iPhone e Android; MOV pode não tocar em Android.
 - A app mostra o texto tal como está. Não escreve nem completa sala, preço, lotação, licença, DJ ou data.
-- Um ficheiro solto em Rascunhos também aparece, sem legenda.
+- Só as subpastas são peças. Ficheiros soltos nas 3 pastas (calendário, textos .md, imagens soltas) não aparecem nem se movem.
 
 ## Correr neste computador
 
@@ -35,7 +37,7 @@ PowerShell:
 cd gg-feed-preview
 $env:Path = "..\tools\node;" + $env:Path
 npm.cmd install              # só da primeira vez
-npm.cmd test                 # 21 testes com Drive e login Google simulados
+npm.cmd test                 # 23 testes com Drive e login Google simulados
 npx.cmd wrangler dev --local # compila os ecrãs React e abre em http://127.0.0.1:8787
 ```
 
@@ -93,18 +95,16 @@ Para sair: abrir `/auth/logout`.
 2. Guardar no ecrã principal: iPhone, Safari → Partilhar → *Adicionar ao ecrã principal*; Android, Chrome → menu ⋮ → *Adicionar ao ecrã inicial*.
 
 ## Código
-- `src/index.js`: rotas e regras (nota obrigatória, só Gosto/Não gosto/Anular).
+- `src/index.js`: rotas e regras (ler as 3 pastas, mover uma peça entre elas).
 - `src/auth.js`: login Google (OpenID Connect com PKCE) e sessão assinada.
 - `src/drive.js`: leitura e movimento no Drive (só nas 3 pastas).
 - `src/demo.js`: exemplos para modo local.
 - `web/src/`: ecrãs do telemóvel em React 19 (Vite).
-  - `App.jsx`: feed, separadores, atualização a cada 15 s, Gosto/Não gosto/Anular.
-  - `components/PieceCard.jsx`: cartão da peça (carrossel, reel, legenda, botões).
-  - `components/NoteSheet.jsx`: janela da nota do Não gosto.
+  - `App.jsx`: 3 tabs (uma por pasta), atualização a cada 15 s, mover e Anular.
+  - `components/PieceCard.jsx`: cartão da peça (carrossel, reel, legenda, 2 botões de mover).
   - `components/Toast.jsx`: aviso com Anular (10 s).
   - `components/Viewer.jsx`: ecrã inteiro.
-  - `components/HistoryList.jsx`: separador Decididas.
-  - `api.js`: chamadas à API e histórico local.
+  - `api.js`: chamadas à API.
   - `styles.css`: aspeto.
 - `web/public/`: ícone, manifest e robots.txt.
 - `dist/`: ecrãs compilados (gerado, não editar).

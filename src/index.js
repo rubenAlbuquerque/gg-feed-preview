@@ -1,12 +1,11 @@
-// Grand Gallery Lisboa: pré-visualização privada do feed (só rascunhos).
-// Não publica, não partilha, não agenda, não comenta. Só lê Rascunhos e move peças
-// para Conteudo final (Gosto) ou A melhorar (Não gosto, com nota).
+// Grand Gallery Lisboa: pré-visualização privada do feed.
+// Não publica, não partilha, não agenda, não comenta. Mostra as peças das 3 pastas
+// (A melhorar, Rascunhos, Conteudo final) e move a subpasta de uma peça entre elas.
 
 import { authenticate, handleAuthRoute, isLocalRequest, privatePage } from './auth.js';
-import { DriveBackend, HttpError, isValidId } from './drive.js';
+import { DriveBackend, FOLDER_KEYS, FOLDER_NAMES, HttpError, isFolderKey, isValidId } from './drive.js';
 import { DemoBackend } from './demo.js';
 
-const NOTE_MAX = 140;
 const POLL_SECONDS = 15;
 let demoBackend = null;
 
@@ -57,13 +56,6 @@ async function readJsonBody(request) {
   }
 }
 
-function cleanNote(raw) {
-  return String(raw ?? '')
-    .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 // Pedidos que mudam dados: só da própria app (mesma origem + cabeçalho próprio).
 function assertSameOriginWrite(request, url) {
   const origin = request.headers.get('origin');
@@ -80,14 +72,14 @@ async function route(request, env, url) {
       brandName: env.BRAND_NAME || 'Grand Gallery Lisboa',
       mode: env.DEMO_MODE === '1' ? 'demo' : 'drive',
       pollSeconds: POLL_SECONDS,
-      noteMax: NOTE_MAX,
+      folders: FOLDER_KEYS.map((key) => ({ key, name: FOLDER_NAMES[key] })),
     });
   }
 
   if (pathname === '/api/feed' && method === 'GET') {
     const backend = getBackend(env, request);
-    const pieces = await backend.listPieces();
-    return json({ pieces, fetchedAt: new Date().toISOString(), mode: backend.mode });
+    const folders = await backend.listAll();
+    return json({ folders, fetchedAt: new Date().toISOString(), mode: backend.mode });
   }
 
   let m = pathname.match(/^\/api\/media\/([^/]+)$/);
@@ -97,30 +89,16 @@ async function route(request, env, url) {
     return getBackend(env, request).media(id, request);
   }
 
-  m = pathname.match(/^\/api\/pieces\/([^/]+)\/(decision|undo)$/);
+  m = pathname.match(/^\/api\/pieces\/([^/]+)\/move$/);
   if (m) {
     if (method !== 'POST') throw new HttpError(405, 'Método não permitido.');
     assertSameOriginWrite(request, url);
     const id = decodeURIComponent(m[1]);
     if (!isValidId(id)) throw new HttpError(400, 'Identificador inválido.');
     const body = await readJsonBody(request);
-    const backend = getBackend(env, request);
-
-    if (m[2] === 'decision') {
-      const decision = body.decision;
-      if (decision !== 'like' && decision !== 'dislike') throw new HttpError(400, 'Decisão inválida.');
-      let note = null;
-      if (decision === 'dislike') {
-        note = cleanNote(body.note);
-        if (!note) throw new HttpError(400, 'Escreva uma nota curta do que falhou.');
-        if (note.length > NOTE_MAX) throw new HttpError(400, `A nota tem de ter até ${NOTE_MAX} caracteres.`);
-      }
-      return json(await backend.decide(id, decision, note));
-    }
-
-    const noteId = body.noteId == null ? null : String(body.noteId);
-    if (noteId && !isValidId(noteId)) throw new HttpError(400, 'Identificador inválido.');
-    return json(await backend.undo(id, noteId));
+    if (!isFolderKey(body.to)) throw new HttpError(400, 'Pasta de destino inválida.');
+    if (body.from != null && !isFolderKey(body.from)) throw new HttpError(400, 'Pasta de origem inválida.');
+    return json(await getBackend(env, request).movePiece(id, body.to, body.from ?? null));
   }
 
   if (pathname.startsWith('/api/')) throw new HttpError(404, 'Não encontrado.');

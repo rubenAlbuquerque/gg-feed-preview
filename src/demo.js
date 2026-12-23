@@ -1,7 +1,7 @@
 // Modo demonstração: só funciona em localhost, sem Drive.
 // Imagens geradas com o texto "Exemplo". Nenhum dado real de evento (sala, preço, data, DJ...).
 
-import { HttpError, classify, pieceWarnings } from './drive.js';
+import { FOLDER_KEYS, FOLDER_NAMES, HttpError, classify, isFolderKey, pieceWarnings } from './drive.js';
 
 const PALETTES = [
   ['#1f1c2c', '#928dab'],
@@ -28,9 +28,11 @@ const LONG_CAPTION =
 function makePieces() {
   const now = Date.now();
   const defs = [
-    { name: 'Exemplo 01 - carrossel', slides: 4, caption: LONG_CAPTION, ratio: [1080, 1350] },
-    { name: 'Exemplo 02 - imagem única', slides: 1, caption: 'Legenda curta de exemplo.', ratio: [1080, 1080] },
-    { name: 'Exemplo 03 - sem legenda', slides: 2, caption: null, ratio: [1080, 1350] },
+    { name: 'Exemplo 01 - carrossel', slides: 4, caption: LONG_CAPTION, ratio: [1080, 1350], folder: 'draft' },
+    { name: 'Exemplo 02 - imagem única', slides: 1, caption: 'Legenda curta de exemplo.', ratio: [1080, 1080], folder: 'draft' },
+    { name: 'Exemplo 03 - sem legenda', slides: 2, caption: null, ratio: [1080, 1350], folder: 'draft' },
+    { name: 'Exemplo 04 - carrossel pronto', slides: 3, caption: 'Exemplo já em Conteudo final.', ratio: [1080, 1350], folder: 'final' },
+    { name: 'Exemplo 05 - para corrigir', slides: 2, caption: 'Exemplo em A melhorar.', ratio: [1080, 1080], folder: 'improve' },
   ];
   const media = new Map();
   const pieces = defs.map((d, i) => {
@@ -44,14 +46,13 @@ function makePieces() {
     return {
       id,
       name: d.name,
-      source: 'folder',
       type: classify(items),
       createdTime: new Date(now - i * 3600_000).toISOString(),
       modifiedTime: new Date(now - i * 3600_000).toISOString(),
       caption: d.caption,
       media: items,
       warnings: pieceWarnings(items, d.caption ? 'ok' : 'missing'),
-      _where: 'draft',
+      folder: d.folder,
     };
   });
   return { pieces, media };
@@ -62,18 +63,17 @@ export class DemoBackend {
     const { pieces, media } = makePieces();
     this.pieces = pieces;
     this.mediaStore = media;
-    this.notes = new Map();
   }
 
   get mode() {
     return 'demo';
   }
 
-  async listPieces() {
-    return this.pieces
-      .filter((p) => p._where === 'draft')
-      .map(({ _where, ...p }) => p)
-      .sort((a, b) => b.createdTime.localeCompare(a.createdTime));
+  async listAll() {
+    const out = Object.fromEntries(FOLDER_KEYS.map((k) => [k, []]));
+    for (const p of this.pieces) out[p.folder].push({ ...p });
+    for (const k of FOLDER_KEYS) out[k].sort((a, b) => b.createdTime.localeCompare(a.createdTime));
+    return out;
   }
 
   async media(id) {
@@ -82,23 +82,14 @@ export class DemoBackend {
     return new Response(body, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'private, max-age=300' } });
   }
 
-  async decide(id, decision, note) {
+  async movePiece(id, to, expectedFrom = null) {
+    if (!isFolderKey(to)) throw new HttpError(400, 'Pasta de destino inválida.');
     const p = this.pieces.find((x) => x.id === id);
-    if (!p || p._where !== 'draft') throw new HttpError(409, 'Esta peça já não está em Rascunhos.');
-    p._where = decision === 'like' ? 'final' : 'improve';
-    let noteId = null;
-    if (decision === 'dislike') {
-      noteId = `demo-note-${id}`;
-      this.notes.set(noteId, note);
-    }
-    return { id, decision, destination: decision === 'like' ? 'Conteudo final' : 'A melhorar', noteId };
-  }
-
-  async undo(id, noteId) {
-    const p = this.pieces.find((x) => x.id === id);
-    if (!p || p._where === 'draft') throw new HttpError(409, 'A peça já não está em Conteudo final nem em A melhorar.');
-    if (noteId) this.notes.delete(noteId);
-    p._where = 'draft';
-    return { id, restored: true };
+    if (!p) throw new HttpError(409, 'Esta peça não está em nenhuma das 3 pastas.');
+    const from = p.folder;
+    if (expectedFrom && expectedFrom !== from) throw new HttpError(409, `Esta peça já está em ${FOLDER_NAMES[from]}. Atualize o feed.`);
+    if (from === to) throw new HttpError(409, `Esta peça já está em ${FOLDER_NAMES[to]}.`);
+    p.folder = to;
+    return { id, from, to, fromName: FOLDER_NAMES[from], toName: FOLDER_NAMES[to] };
   }
 }

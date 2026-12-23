@@ -1,4 +1,4 @@
-// Uma peça no feed: cabeçalho, imagem/carrossel/reel, Gosto e Não gosto, legenda e avisos.
+// Uma peça no feed: cabeçalho, imagem/carrossel/reel, 2 botões de mover, legenda e avisos.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TYPE_LABEL, mediaUrl } from '../api.js';
 
@@ -45,6 +45,7 @@ function Caption({ brandName, text }) {
 
 export default function PieceCard({
   piece: p,
+  folders,
   brandName,
   muted,
   paused,
@@ -52,8 +53,7 @@ export default function PieceCard({
   leaving,
   gone,
   onToggleMute,
-  onLike,
-  onDislike,
+  onMove,
   onExpand,
 }) {
   const [current, setCurrent] = useState(0);
@@ -62,6 +62,8 @@ export default function PieceCard({
   const mediaRef = useRef(null);
   const videoRefs = useRef([]);
   const total = p.media.length;
+  const here = folders.find((f) => f.key === p.folder);
+  const targets = folders.filter((f) => f.key !== p.folder);
   const hasVideo = p.media.some((m) => m.kind === 'video');
   const initials = brandName
     .split(/\s+/)
@@ -124,7 +126,7 @@ export default function PieceCard({
           <div className="head-piece">{p.name}</div>
         </div>
         <div className="badges">
-          <span className="badge badge-draft">Rascunho</span>
+          <span className={`badge badge-${p.folder}`}>{here?.name || p.folder}</span>
           <span className="badge badge-age">18+</span>
         </div>
       </header>
@@ -189,14 +191,20 @@ export default function PieceCard({
           ))}
       </div>
 
-      {/* Únicas ações: Gosto e Não gosto */}
+      {/* Únicas ações: mover para uma das outras duas pastas */}
       <div className="actions">
-        <button type="button" className="btn btn-like" disabled={leaving || gone} onClick={onLike}>
-          ♥ Gosto
-        </button>
-        <button type="button" className="btn btn-dislike" disabled={leaving || gone} onClick={onDislike}>
-          ✕ Não gosto
-        </button>
+        {targets.map((f) => (
+          <button
+            key={f.key}
+            type="button"
+            className={`btn btn-to-${f.key}`}
+            data-to={f.key}
+            disabled={leaving || gone}
+            onClick={() => onMove(f.key)}
+          >
+            {f.name}
+          </button>
+        ))}
       </div>
 
       {p.caption && <Caption brandName={brandName} text={p.caption} />}

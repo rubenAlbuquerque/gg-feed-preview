@@ -1,16 +1,22 @@
 // Leitura e movimento de peças no Google Drive da marca, com uma conta de serviço Google.
-// Lê sempre em direto (sem cache do feed). Só mexe nas três pastas configuradas.
+// Lê sempre em direto (sem cache do feed). Só mexe nas três pastas configuradas:
+// mostra as subpastas de peça de cada uma e move uma subpasta inteira entre elas.
 
 import { b64urlToBytes } from './auth.js';
 
 const DRIVE = 'https://www.googleapis.com/drive/v3';
-const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+// As 3 pastas, pela ordem das tabs na app.
+export const FOLDER_KEYS = ['improve', 'draft', 'final'];
+export const FOLDER_NAMES = { improve: 'A melhorar', draft: 'Rascunhos', final: 'Conteudo final' };
+export const isFolderKey = (k) => typeof k === 'string' && Object.hasOwn(FOLDER_NAMES, k);
 const DOC_MIME = 'application/vnd.google-apps.document';
 const ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
 const MAX_CAPTION = 8000;
-const NOTE_NAME = 'nota.txt';
+// Notas antigas do "Não gosto" (nota.txt) não são legenda.
+const OLD_NOTE_NAME = 'nota.txt';
 const FILE_FIELDS =
   'id,name,mimeType,parents,trashed,createdTime,modifiedTime,size,' +
   'imageMediaMetadata(width,height,rotation),videoMediaMetadata(width,height,durationMillis)';
@@ -138,7 +144,7 @@ export function isMedia(f) {
 
 function isCaptionCandidate(f) {
   const n = (f.name || '').toLowerCase();
-  if (n.endsWith(NOTE_NAME)) return false;
+  if (n.endsWith(OLD_NOTE_NAME)) return false;
   if (f.mimeType === DOC_MIME) return true;
   return f.mimeType === 'text/plain' || f.mimeType === 'text/markdown' || n.endsWith('.txt') || n.endsWith('.md');
 }
@@ -184,16 +190,6 @@ export function pieceWarnings(media, captionState) {
   if (captionState === 'missing') w.push('Legenda em falta (por confirmar).');
   if (captionState === 'error') w.push('Não foi possível ler a legenda.');
   return w;
-}
-
-function noteText(pieceName, note) {
-  return [
-    'A melhorar (Não gosto)',
-    `Peça: ${pieceName}`,
-    `Data: ${new Date().toISOString()}`,
-    `Nota: ${note}`,
-    '',
-  ].join('\r\n');
 }
 
 export class DriveBackend {
@@ -269,21 +265,27 @@ export class DriveBackend {
     return text.length > MAX_CAPTION ? text.slice(0, MAX_CAPTION) : text;
   }
 
-  async listPieces() {
-    const top = await this.list(`'${this.ids.draft}' in parents and trashed = false`);
-    const folders = top.filter((f) => f.mimeType === FOLDER_MIME);
-    const loose = top.filter(isMedia);
+  // Peças das 3 pastas: só subpastas (um carrossel, reel ou imagem por subpasta).
+  // Ficheiros soltos (calendário, textos .md, imagens soltas) não são peças e não aparecem.
+  async listAll() {
+    const byId = new Map(FOLDER_KEYS.map((k) => [this.ids[k], k]));
+    const q = `(${FOLDER_KEYS.map((k) => `'${this.ids[k]}' in parents`).join(' or ')}) and trashed = false and mimeType = '${FOLDER_MIME}'`;
+    const folders = [];
+    for (const f of await this.list(q)) {
+      const key = (f.parents || []).map((p) => byId.get(p)).find(Boolean);
+      if (key) folders.push({ ...f, _key: key });
+    }
 
     const children = new Map(folders.map((f) => [f.id, []]));
     for (let i = 0; i < folders.length; i += 25) {
       const chunk = folders.slice(i, i + 25);
-      const q = `(${chunk.map((f) => `'${f.id}' in parents`).join(' or ')}) and trashed = false`;
-      for (const f of await this.list(q)) {
+      const cq = `(${chunk.map((f) => `'${f.id}' in parents`).join(' or ')}) and trashed = false`;
+      for (const f of await this.list(cq)) {
         for (const p of f.parents || []) if (children.has(p)) children.get(p).push(f);
       }
     }
 
-    const folderPieces = await Promise.all(
+    const pieces = await Promise.all(
       folders.map(async (folder) => {
         const files = children.get(folder.id);
         const media = files.filter(isMedia).sort((a, b) => naturalCompare(a.name, b.name)).map(mediaView);
@@ -302,7 +304,7 @@ export class DriveBackend {
         return {
           id: folder.id,
           name: folder.name,
-          source: 'folder',
+          folder: folder._key,
           type: classify(media),
           createdTime: folder.createdTime,
           modifiedTime: times[times.length - 1] || folder.modifiedTime,
@@ -313,42 +315,34 @@ export class DriveBackend {
       })
     );
 
-    const loosePieces = loose.map((f) => {
-      const media = [mediaView(f)];
-      return {
-        id: f.id,
-        name: f.name,
-        source: 'file',
-        type: classify(media),
-        createdTime: f.createdTime,
-        modifiedTime: f.modifiedTime,
-        caption: null,
-        media,
-        warnings: [...pieceWarnings(media, 'missing'), 'Ficheiro solto: para juntar legenda, ponha-o numa subpasta.'],
-      };
-    });
-
-    return [...folderPieces, ...loosePieces].sort((a, b) =>
-      String(b.createdTime || '').localeCompare(String(a.createdTime || ''))
-    );
+    const out = Object.fromEntries(FOLDER_KEYS.map((k) => [k, []]));
+    for (const p of pieces) out[p.folder].push(p);
+    for (const k of FOLDER_KEYS) {
+      out[k].sort((a, b) => String(b.createdTime || '').localeCompare(String(a.createdTime || '')));
+    }
+    return out;
   }
 
-  // Só serve ficheiros que estão em Rascunhos (soltos ou numa subpasta de Rascunhos).
-  async assertMediaInDrafts(id) {
+  // Em que das 3 pastas está esta subpasta (ou null se não for uma peça delas).
+  folderKeyOf(meta) {
+    const parents = meta.parents || [];
+    return FOLDER_KEYS.find((k) => parents.includes(this.ids[k])) || null;
+  }
+
+  // Só serve imagens e vídeos de dentro de uma subpasta de peça das 3 pastas.
+  async assertMediaInPiece(id) {
     const meta = await this.getMeta(id);
     if (meta.trashed || !isMedia(meta)) throw new HttpError(404, 'Não encontrado.');
-    const parents = meta.parents || [];
-    if (parents.includes(this.ids.draft)) return meta;
-    for (const p of parents) {
+    for (const p of meta.parents || []) {
       if (!isValidId(p)) continue;
       const pm = await this.getMeta(p).catch(() => null);
-      if (pm && !pm.trashed && pm.mimeType === FOLDER_MIME && (pm.parents || []).includes(this.ids.draft)) return meta;
+      if (pm && !pm.trashed && pm.mimeType === FOLDER_MIME && this.folderKeyOf(pm)) return meta;
     }
     throw new HttpError(404, 'Não encontrado.');
   }
 
   async media(id, request) {
-    await this.assertMediaInDrafts(id);
+    await this.assertMediaInPiece(id);
     const headers = {};
     const range = request.headers.get('range');
     if (range && /^bytes=\d*-\d*$/.test(range)) headers.range = range;
@@ -367,75 +361,24 @@ export class DriveBackend {
     return new Response(res.body, { status: res.status, headers: out });
   }
 
-  async createText(name, content, parentId) {
-    const boundary = 'gg' + crypto.randomUUID().replace(/-/g, '');
-    const metadata = JSON.stringify({ name, parents: [parentId], mimeType: 'text/plain' });
-    const body =
-      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n` +
-      `--${boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${content}\r\n` +
-      `--${boundary}--`;
-    const created = await this.api('/files', {
-      base: UPLOAD,
-      method: 'POST',
-      params: { uploadType: 'multipart', fields: 'id' },
-      headers: { 'content-type': `multipart/related; boundary=${boundary}` },
-      body,
-    });
-    return created.id;
-  }
-
-  async move(id, from, to) {
-    await this.api(`/files/${id}`, {
+  // Move a subpasta inteira da peça para outra das 3 pastas (move, não copia; não grava notas).
+  // `expectedFrom` (opcional): a pasta onde a app viu a peça; se já mudou, recusa.
+  async movePiece(id, to, expectedFrom = null) {
+    if (!isFolderKey(to)) throw new HttpError(400, 'Pasta de destino inválida.');
+    const meta = await this.getMeta(id);
+    if (meta.trashed || meta.mimeType !== FOLDER_MIME) throw new HttpError(409, 'Isto não é uma pasta de peça.');
+    const from = this.folderKeyOf(meta);
+    if (!from) throw new HttpError(409, 'Esta peça não está em nenhuma das 3 pastas.');
+    if (expectedFrom && expectedFrom !== from) {
+      throw new HttpError(409, `Esta peça já está em ${FOLDER_NAMES[from]}. Atualize o feed.`);
+    }
+    if (from === to) throw new HttpError(409, `Esta peça já está em ${FOLDER_NAMES[to]}.`);
+    await this.api(`/files/${meta.id}`, {
       method: 'PATCH',
-      params: { addParents: to, removeParents: from, fields: 'id,parents' },
+      params: { addParents: this.ids[to], removeParents: this.ids[from], fields: 'id,parents' },
       headers: { 'content-type': 'application/json' },
       body: '{}',
     });
-  }
-
-  async decide(id, decision, note) {
-    const meta = await this.getMeta(id);
-    if (meta.trashed || !(meta.parents || []).includes(this.ids.draft)) {
-      throw new HttpError(409, 'Esta peça já não está em Rascunhos.');
-    }
-    const isFolder = meta.mimeType === FOLDER_MIME;
-    if (!isFolder && !isMedia(meta)) throw new HttpError(400, 'Isto não é uma peça.');
-    const dest = decision === 'like' ? this.ids.final : this.ids.improve;
-
-    let noteId = null;
-    if (decision === 'dislike' && isFolder) {
-      noteId = await this.createText(NOTE_NAME, noteText(meta.name, note), meta.id);
-    }
-    await this.move(meta.id, this.ids.draft, dest);
-    if (decision === 'dislike' && !isFolder) {
-      noteId = await this.createText(`${meta.name} - ${NOTE_NAME}`, noteText(meta.name, note), this.ids.improve);
-    }
-    return {
-      id: meta.id,
-      decision,
-      destination: decision === 'like' ? 'Conteudo final' : 'A melhorar',
-      noteId,
-    };
-  }
-
-  async undo(id, noteId) {
-    const meta = await this.getMeta(id);
-    const parents = meta.parents || [];
-    const from = parents.find((p) => p === this.ids.final || p === this.ids.improve);
-    if (meta.trashed || !from) throw new HttpError(409, 'A peça já não está em Conteudo final nem em A melhorar.');
-    if (noteId) {
-      const nm = await this.getMeta(noteId).catch(() => null);
-      const np = nm?.parents || [];
-      if (nm && !nm.trashed && nm.name.endsWith(NOTE_NAME) && (np.includes(id) || np.includes(this.ids.improve))) {
-        await this.api(`/files/${noteId}`, {
-          method: 'PATCH',
-          params: { fields: 'id' },
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ trashed: true }),
-        });
-      }
-    }
-    await this.move(id, from, this.ids.draft);
-    return { id, restored: true };
+    return { id: meta.id, from, to, fromName: FOLDER_NAMES[from], toName: FOLDER_NAMES[to] };
   }
 }
